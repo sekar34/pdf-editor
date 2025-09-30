@@ -1,43 +1,58 @@
 from flask import Flask, render_template, request, send_file
-import os, tempfile, zipfile
+import os
 from PyPDF2 import PdfReader, PdfWriter
+import zipfile
+import io
 
 app = Flask(__name__)
 
-@app.route('/')
+UPLOAD_FOLDER = "uploads"
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+@app.route("/")
 def index():
     return render_template("index.html")
 
-@app.route('/edit', methods=['POST'])
+@app.route("/edit", methods=["POST"])
 def edit_pdf():
-    if 'pdfs' not in request.files:
-        return "PDF yüklenmedi", 400
+    if "pdf" in request.files:
+        pdf_file = request.files["pdf"]
+        filepath = os.path.join(UPLOAD_FOLDER, pdf_file.filename)
+        pdf_file.save(filepath)
 
-    uploaded_files = request.files.getlist("pdfs")
-    temp_dir = tempfile.mkdtemp()
-    output_files = []
+        reader = PdfReader(filepath)
+        writer = PdfWriter()
+        for page in reader.pages:
+            writer.add_page(page)
 
-    for file in uploaded_files:
-        if file.filename.endswith('.pdf'):
-            input_pdf = PdfReader(file)
-            output_pdf = PdfWriter()
+        edited_path = os.path.join(UPLOAD_FOLDER, "edited.pdf")
+        with open(edited_path, "wb") as f:
+            writer.write(f)
 
-            # PDF kısıtlama kaldırma / tüm sayfaları ekleme
-            for page in input_pdf.pages:
-                output_pdf.add_page(page)
+        return send_file(edited_path, as_attachment=True)
 
-            output_path = os.path.join(temp_dir, f"edited_{file.filename}")
-            with open(output_path, "wb") as f_out:
-                output_pdf.write(f_out)
-            output_files.append(output_path)
+    elif "pdfs" in request.files:
+        pdf_files = request.files.getlist("pdfs")
+        zip_buffer = io.BytesIO()
 
-    # Hepsini ZIP'e koy
-    zip_path = os.path.join(temp_dir, "edited_pdfs.zip")
-    with zipfile.ZipFile(zip_path, 'w') as zipf:
-        for f in output_files:
-            zipf.write(f, os.path.basename(f))
+        with zipfile.ZipFile(zip_buffer, "w") as zipf:
+            for pdf_file in pdf_files:
+                filepath = os.path.join(UPLOAD_FOLDER, pdf_file.filename)
+                pdf_file.save(filepath)
 
-    return send_file(zip_path, as_attachment=True, download_name="edited_pdfs.zip")
+                reader = PdfReader(filepath)
+                writer = PdfWriter()
+                for page in reader.pages:
+                    writer.add_page(page)
 
-if __name__ == '__main__':
-    app.run(debug=True, host="0.0.0.0", port=5000)
+                edited_path = filepath.replace(".pdf", "_edited.pdf")
+                with open(edited_path, "wb") as f:
+                    writer.write(f)
+
+                zipf.write(edited_path, os.path.basename(edited_path))
+
+        zip_buffer.seek(0)
+        return send_file(zip_buffer, as_attachment=True, download_name="edited_pdfs.zip")
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
